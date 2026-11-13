@@ -37,7 +37,8 @@ func setupAlertTestDB(t *testing.T) *sql.DB {
 		target_id TEXT DEFAULT '',
 		sent_channels TEXT DEFAULT '',
 		created_at TEXT NOT NULL,
-		resolved_at TEXT
+		resolved_at TEXT,
+		last_notified_at TEXT
 	)`)
 	if err != nil {
 		t.Fatalf("failed to create alerts table: %v", err)

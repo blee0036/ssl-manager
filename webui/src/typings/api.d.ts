@@ -265,6 +265,8 @@ declare namespace Api {
     sent_channels: string[];
     created_at: string;
     resolved_at: string | null;
+    /** 最近一次推送时间；未处理的 active 告警每天重复推送一次。旧数据可能为 null */
+    last_notified_at: string | null;
   }
 
   // === 审计日志 ===

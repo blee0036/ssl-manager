@@ -75,7 +75,8 @@ func setupAlertPropertyTestDB(t *testing.T) (*repository.AlertRepository, *repos
 			target_id TEXT DEFAULT '',
 			sent_channels TEXT DEFAULT '',
 			created_at TEXT NOT NULL,
-			resolved_at TEXT
+			resolved_at TEXT,
+			last_notified_at TEXT
 		)`,
 		`CREATE TABLE IF NOT EXISTS notification_channels (
 			id TEXT PRIMARY KEY,

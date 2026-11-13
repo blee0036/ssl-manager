@@ -78,21 +78,81 @@ func (s *AlertService) SendAlert(ctx context.Context, level, alertType, title, c
 	return s.Send(ctx, alert)
 }
 
+// alertRepeatInterval is how often a still-active alert is pushed again. An alert stays
+// active until its condition clears (AutoResolve), it is resolved by hand, or its target is
+// ignored (SuppressActiveByTarget moves it to 'suppressed'), so only alerts nobody has dealt
+// with keep repeating.
+const alertRepeatInterval = 24 * time.Hour
+
+// alertRepeatTolerance absorbs scheduler jitter. Most checks run on an hourly ticker, so a
+// strict 24h comparison could land a few milliseconds short on the 24th tick and slip the
+// reminder by a full hour every day.
+const alertRepeatTolerance = 5 * time.Minute
+
 // Send sends an alert through all enabled channels, with suppression logic.
+//
+// If the same event (target + type) is already active, it is not pushed again until
+// alertRepeatInterval has passed since the last push; then it is pushed as a reminder and
+// the existing row is updated instead of inserting a new one.
 func (s *AlertService) Send(ctx context.Context, alert model.Alert) error {
-	// Check suppression: if same event is already active, don't send again
-	if s.ShouldSuppress(ctx, alert) {
-		log.Printf("[Alert] Suppressed duplicate alert: type=%s target=%s/%s", alert.Type, alert.TargetType, alert.TargetID)
-		return nil
+	existing := s.findActive(ctx, alert)
+	now := time.Now().UTC()
+
+	if existing != nil {
+		if !alertRepeatDue(existing, now) {
+			log.Printf("[Alert] Suppressed duplicate alert: type=%s target=%s/%s", alert.Type, alert.TargetType, alert.TargetID)
+			return nil
+		}
+		return s.renotify(ctx, existing, alert, now)
 	}
 
-	// Get all enabled notification channels
+	sentChannels, err := s.dispatch(ctx, alert.Title, alert.Content, alert.Level)
+	if err != nil {
+		return err
+	}
+
+	// Save alert record
+	alert.SentChannels = sentChannels
+	alert.Status = "active"
+	if alert.CreatedAt.IsZero() {
+		alert.CreatedAt = now
+	}
+	alert.LastNotifiedAt = &now
+	if err := s.alertRepo.Create(ctx, &alert); err != nil {
+		return fmt.Errorf("failed to save alert: %w", err)
+	}
+
+	return nil
+}
+
+// renotify pushes the daily reminder for an alert that is still active and records it on
+// the existing row, so one incident stays one row (and one [Recovered] message at the end).
+func (s *AlertService) renotify(ctx context.Context, existing *model.Alert, alert model.Alert, now time.Time) error {
+	title := fmt.Sprintf("[Reminder] %s", alert.Title)
+	content := fmt.Sprintf("%s\n\nThis alert has been active since %s and has not been resolved or ignored.",
+		alert.Content, existing.CreatedAt.UTC().Format(time.RFC3339))
+
+	sentChannels, err := s.dispatch(ctx, title, content, alert.Level)
+	if err != nil {
+		return err
+	}
+
+	// Store the plain title so the eventual "[Recovered] <title>" stays clean.
+	if err := s.alertRepo.UpdateRenotified(ctx, existing.ID, alert.Level, alert.Title, alert.Content, sentChannels, now); err != nil {
+		return fmt.Errorf("failed to save alert reminder: %w", err)
+	}
+	log.Printf("[Alert] Re-sent active alert %s as daily reminder: type=%s target=%s/%s", existing.ID, alert.Type, alert.TargetType, alert.TargetID)
+	return nil
+}
+
+// dispatch sends a message through every enabled channel and returns the IDs of the
+// channels that accepted it. A failing channel is logged and skipped.
+func (s *AlertService) dispatch(ctx context.Context, title, content, level string) ([]string, error) {
 	channels, err := s.channelRepo.ListEnabled(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to list enabled channels: %w", err)
+		return nil, fmt.Errorf("failed to list enabled channels: %w", err)
 	}
 
-	// Send through each enabled channel
 	var sentChannels []string
 	for _, ch := range channels {
 		sender, ok := s.senders[ch.Type]
@@ -101,21 +161,38 @@ func (s *AlertService) Send(ctx context.Context, alert model.Alert) error {
 			continue
 		}
 
-		if err := sender.Send(ctx, ch, alert.Title, alert.Content, alert.Level); err != nil {
+		if err := sender.Send(ctx, ch, title, content, level); err != nil {
 			log.Printf("[Alert] Failed to send via %s (%s): %v", ch.Name, ch.Type, err)
 			continue
 		}
 		sentChannels = append(sentChannels, ch.ID)
 	}
+	return sentChannels, nil
+}
 
-	// Save alert record
-	alert.SentChannels = sentChannels
-	alert.Status = "active"
-	if err := s.alertRepo.Create(ctx, &alert); err != nil {
-		return fmt.Errorf("failed to save alert: %w", err)
+// findActive returns the active alert for the same target and type, or nil. Alerts without
+// a target cannot be matched and are never deduplicated. Lookup errors fail open (nil), so
+// a broken check results in a push rather than a silent drop.
+func (s *AlertService) findActive(ctx context.Context, alert model.Alert) *model.Alert {
+	if alert.TargetType == "" || alert.TargetID == "" {
+		return nil
 	}
+	existing, err := s.alertRepo.FindActiveByTarget(ctx, alert.TargetType, alert.TargetID, alert.Type)
+	if err != nil {
+		log.Printf("[Alert] Error checking suppression: %v", err)
+		return nil
+	}
+	return existing
+}
 
-	return nil
+// alertRepeatDue reports whether an active alert should be pushed again at now.
+// Rows written before last_notified_at existed fall back to created_at.
+func alertRepeatDue(existing *model.Alert, now time.Time) bool {
+	last := existing.CreatedAt
+	if existing.LastNotifiedAt != nil {
+		last = *existing.LastNotifiedAt
+	}
+	return now.Sub(last) >= alertRepeatInterval-alertRepeatTolerance
 }
 
 // TestSend sends a test message to a specific notification channel.
@@ -178,20 +255,11 @@ func (s *AlertService) DeleteChannel(ctx context.Context, id string) error {
 	return s.channelRepo.Delete(ctx, id)
 }
 
-// ShouldSuppress checks if the same event is already active (not resolved).
-// Returns true if the alert should be suppressed.
+// ShouldSuppress reports whether Send would skip this alert right now: the same event is
+// already active and its daily reminder is not yet due.
 func (s *AlertService) ShouldSuppress(ctx context.Context, alert model.Alert) bool {
-	if alert.TargetType == "" || alert.TargetID == "" {
-		return false
-	}
-
-	existing, err := s.alertRepo.FindActiveByTarget(ctx, alert.TargetType, alert.TargetID, alert.Type)
-	if err != nil {
-		log.Printf("[Alert] Error checking suppression: %v", err)
-		return false
-	}
-
-	return existing != nil
+	existing := s.findActive(ctx, alert)
+	return existing != nil && !alertRepeatDue(existing, time.Now().UTC())
 }
 
 // MarkResolved marks an alert as resolved and sends a recovery notification.

@@ -1024,9 +1024,9 @@ func (s *SchedulerService) updateRenewStatus(ctx context.Context, certID, status
 // hiccup produced two messages and no actionable information. Waiting for the silence to
 // persist means an alert only goes out for an outage that is still ongoing.
 //
-// Repeat pushes while a machine stays offline are prevented by AlertService suppression
-// (an unresolved alert for the same machine and type short-circuits the send), so this may
-// safely re-evaluate every tick.
+// Repeat pushes while a machine stays offline are rate-limited by AlertService suppression
+// (an unresolved alert for the same machine and type short-circuits the send, except for one
+// reminder per day), so this may safely re-evaluate every tick.
 //
 // Note that suppression keys off the alert still being active, which means marking an alert
 // resolved by hand while the machine is still silent will let the next tick raise it again.

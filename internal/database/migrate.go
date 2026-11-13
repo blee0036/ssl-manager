@@ -33,6 +33,10 @@ func (db *DB) Migrate() error {
 	if err := db.migrateAddColumnIfNotExists("root_domains", "expiry_source", "TEXT NOT NULL DEFAULT 'whois'"); err != nil {
 		return fmt.Errorf("migrate expiry_source column: %w", err)
 	}
+	// 未处理的 active 告警每日重复推送，需要记录最近一次推送时间；旧行为 NULL，按 created_at 计算
+	if err := db.migrateAddColumnIfNotExists("alerts", "last_notified_at", "TEXT"); err != nil {
+		return fmt.Errorf("migrate last_notified_at column: %w", err)
+	}
 
 	// init_state 表迁移
 	initStateStatements := []string{
@@ -272,7 +276,8 @@ var migrationStatements = []string{
 		target_id TEXT DEFAULT '',
 		sent_channels TEXT DEFAULT '',
 		created_at TEXT NOT NULL,
-		resolved_at TEXT
+		resolved_at TEXT,
+		last_notified_at TEXT
 	)`,
 
 	// 通知渠道配置表

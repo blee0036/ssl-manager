@@ -21,6 +21,9 @@ func NewAlertRepository(db *sql.DB) *AlertRepository {
 	return &AlertRepository{db: db}
 }
 
+// alertColumns is the column list shared by every alert SELECT; it must match scanAlertInto.
+const alertColumns = `id, level, type, title, content, status, target_type, target_id, sent_channels, created_at, resolved_at, last_notified_at`
+
 // Create saves a new alert record.
 func (r *AlertRepository) Create(ctx context.Context, alert *model.Alert) error {
 	if alert.ID == "" {
@@ -32,12 +35,16 @@ func (r *AlertRepository) Create(ctx context.Context, alert *model.Alert) error 
 	if alert.Status == "" {
 		alert.Status = "active"
 	}
+	if alert.LastNotifiedAt == nil {
+		notifiedAt := alert.CreatedAt
+		alert.LastNotifiedAt = &notifiedAt
+	}
 
 	sentChannels := strings.Join(alert.SentChannels, ",")
 
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO alerts (id, level, type, title, content, status, target_type, target_id, sent_channels, created_at, resolved_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO alerts (id, level, type, title, content, status, target_type, target_id, sent_channels, created_at, resolved_at, last_notified_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		alert.ID,
 		alert.Level,
 		alert.Type,
@@ -49,6 +56,7 @@ func (r *AlertRepository) Create(ctx context.Context, alert *model.Alert) error 
 		sentChannels,
 		alert.CreatedAt.UTC().Format(time.RFC3339),
 		formatOptionalTime(alert.ResolvedAt),
+		formatOptionalTime(alert.LastNotifiedAt),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create alert: %w", err)
@@ -59,8 +67,7 @@ func (r *AlertRepository) Create(ctx context.Context, alert *model.Alert) error 
 // GetByID retrieves an alert by ID.
 func (r *AlertRepository) GetByID(ctx context.Context, id string) (*model.Alert, error) {
 	row := r.db.QueryRowContext(ctx,
-		`SELECT id, level, type, title, content, status, target_type, target_id, sent_channels, created_at, resolved_at
-		 FROM alerts WHERE id = ?`, id)
+		`SELECT `+alertColumns+` FROM alerts WHERE id = ?`, id)
 
 	return r.scanAlert(row)
 }
@@ -109,7 +116,7 @@ func (r *AlertRepository) List(ctx context.Context, filter model.AlertFilter) ([
 	}
 	offset := (page - 1) * perPage
 
-	query := `SELECT id, level, type, title, content, status, target_type, target_id, sent_channels, created_at, resolved_at FROM alerts` + whereClause + " ORDER BY created_at DESC LIMIT ? OFFSET ?"
+	query := `SELECT ` + alertColumns + ` FROM alerts` + whereClause + " ORDER BY created_at DESC LIMIT ? OFFSET ?"
 	dataArgs := append(args, perPage, offset)
 
 	rows, err := r.db.QueryContext(ctx, query, dataArgs...)
@@ -136,7 +143,7 @@ func (r *AlertRepository) List(ctx context.Context, filter model.AlertFilter) ([
 // Used for suppression logic.
 func (r *AlertRepository) FindActiveByTarget(ctx context.Context, targetType, targetID, alertType string) (*model.Alert, error) {
 	row := r.db.QueryRowContext(ctx,
-		`SELECT id, level, type, title, content, status, target_type, target_id, sent_channels, created_at, resolved_at
+		`SELECT `+alertColumns+`
 		 FROM alerts WHERE target_type = ? AND target_id = ? AND type = ? AND status = 'active'
 		 ORDER BY created_at DESC LIMIT 1`,
 		targetType, targetID, alertType)
@@ -162,6 +169,20 @@ func (r *AlertRepository) UpdateStatus(ctx context.Context, id, status string, r
 	return nil
 }
 
+// UpdateRenotified records a repeat push of a still-active alert on the existing row.
+// Title, content and level are refreshed so history shows the latest state (e.g. the
+// current "expires in N days"), while created_at keeps the original start of the incident.
+func (r *AlertRepository) UpdateRenotified(ctx context.Context, id, level, title, content string, sentChannels []string, notifiedAt time.Time) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE alerts SET level = ?, title = ?, content = ?, sent_channels = ?, last_notified_at = ?
+		 WHERE id = ? AND status = 'active'`,
+		level, title, content, strings.Join(sentChannels, ","), notifiedAt.UTC().Format(time.RFC3339), id)
+	if err != nil {
+		return fmt.Errorf("failed to update renotified alert: %w", err)
+	}
+	return nil
+}
+
 // SuppressActiveByTarget sets all active alerts for a given target to 'suppressed' status.
 func (r *AlertRepository) SuppressActiveByTarget(ctx context.Context, targetType, targetID string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -176,13 +197,32 @@ func (r *AlertRepository) SuppressActiveByTarget(ctx context.Context, targetType
 
 // --- Helper functions ---
 
+// rowScanner is satisfied by both *sql.Row and *sql.Rows.
+type rowScanner interface {
+	Scan(dest ...interface{}) error
+}
+
 func (r *AlertRepository) scanAlert(row *sql.Row) (*model.Alert, error) {
+	// Return the raw error so callers can still compare against sql.ErrNoRows.
+	return scanAlertInto(row)
+}
+
+func (r *AlertRepository) scanAlertFromRows(rows *sql.Rows) (*model.Alert, error) {
+	alert, err := scanAlertInto(rows)
+	if err != nil {
+		return nil, fmt.Errorf("failed to scan alert: %w", err)
+	}
+	return alert, nil
+}
+
+// scanAlertInto reads one row selected with alertColumns.
+func scanAlertInto(s rowScanner) (*model.Alert, error) {
 	var alert model.Alert
 	var sentChannelsStr string
 	var createdAt string
-	var resolvedAt sql.NullString
+	var resolvedAt, lastNotifiedAt sql.NullString
 
-	err := row.Scan(
+	err := s.Scan(
 		&alert.ID,
 		&alert.Level,
 		&alert.Type,
@@ -194,6 +234,7 @@ func (r *AlertRepository) scanAlert(row *sql.Row) (*model.Alert, error) {
 		&sentChannelsStr,
 		&createdAt,
 		&resolvedAt,
+		&lastNotifiedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -205,51 +246,21 @@ func (r *AlertRepository) scanAlert(row *sql.Row) (*model.Alert, error) {
 	if t, err := time.Parse(time.RFC3339, createdAt); err == nil {
 		alert.CreatedAt = t
 	}
-	if resolvedAt.Valid && resolvedAt.String != "" {
-		if t, err := time.Parse(time.RFC3339, resolvedAt.String); err == nil {
-			alert.ResolvedAt = &t
-		}
-	}
+	alert.ResolvedAt = parseOptionalTime(resolvedAt)
+	alert.LastNotifiedAt = parseOptionalTime(lastNotifiedAt)
 
 	return &alert, nil
 }
 
-func (r *AlertRepository) scanAlertFromRows(rows *sql.Rows) (*model.Alert, error) {
-	var alert model.Alert
-	var sentChannelsStr string
-	var createdAt string
-	var resolvedAt sql.NullString
-
-	err := rows.Scan(
-		&alert.ID,
-		&alert.Level,
-		&alert.Type,
-		&alert.Title,
-		&alert.Content,
-		&alert.Status,
-		&alert.TargetType,
-		&alert.TargetID,
-		&sentChannelsStr,
-		&createdAt,
-		&resolvedAt,
-	)
+func parseOptionalTime(v sql.NullString) *time.Time {
+	if !v.Valid || v.String == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339, v.String)
 	if err != nil {
-		return nil, fmt.Errorf("failed to scan alert: %w", err)
+		return nil
 	}
-
-	if sentChannelsStr != "" {
-		alert.SentChannels = strings.Split(sentChannelsStr, ",")
-	}
-	if t, err := time.Parse(time.RFC3339, createdAt); err == nil {
-		alert.CreatedAt = t
-	}
-	if resolvedAt.Valid && resolvedAt.String != "" {
-		if t, err := time.Parse(time.RFC3339, resolvedAt.String); err == nil {
-			alert.ResolvedAt = &t
-		}
-	}
-
-	return &alert, nil
+	return &t
 }
 
 func formatOptionalTime(t *time.Time) interface{} {

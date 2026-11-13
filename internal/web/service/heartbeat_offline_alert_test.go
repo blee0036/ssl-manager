@@ -272,7 +272,8 @@ func newSchedulerWithRealAlertService(t *testing.T, db *sql.DB) *SchedulerServic
 			target_id TEXT DEFAULT '',
 			sent_channels TEXT DEFAULT '',
 			created_at TEXT NOT NULL,
-			resolved_at TEXT
+			resolved_at TEXT,
+			last_notified_at TEXT
 		)`,
 		`CREATE TABLE IF NOT EXISTS notification_channels (
 			id TEXT PRIMARY KEY,
@@ -322,8 +323,9 @@ func countPersistedOfflineAlerts(t *testing.T, db *sql.DB, machineID string) int
 
 func TestCheckHeartbeatTimeouts_DoesNotRepeatAlertWhileMachineStaysOffline(t *testing.T) {
 	// This runs every 30s and the alert query keeps matching a machine that stays down, so
-	// repeat pushes are held off entirely by AlertService suppression: an unresolved alert
-	// for the same machine and type short-circuits the send.
+	// repeat pushes are held off by AlertService suppression: an unresolved alert for the
+	// same machine and type short-circuits the send (apart from one daily reminder, which
+	// updates the same row rather than adding a new one).
 	db := setupTestDB(t)
 	scheduler := newSchedulerWithRealAlertService(t, db)
 	ctx := context.Background()
@@ -391,8 +393,8 @@ func TestCheckHeartbeatTimeouts_ReRaisesAlertResolvedWhileStillOffline(t *testin
 
 func TestCheckHeartbeatTimeouts_AlertsAgainAfterRecoveryAndSecondOutage(t *testing.T) {
 	// Recovery clears the alert, so a later outage must be reported as a fresh one. Together
-	// with the suppression test above this fixes the two ends of the behaviour: never repeat
-	// while a single outage lasts, always report a new one.
+	// with the suppression test above this fixes the two ends of the behaviour: one alert row
+	// per outage (reminded at most daily), and a new one for each new outage.
 	db := setupTestDB(t)
 	scheduler := newSchedulerWithRealAlertService(t, db)
 	ctx := context.Background()

@@ -15,6 +15,9 @@ type Alert struct {
 	SentChannels []string   `json:"sent_channels"`
 	CreatedAt    time.Time  `json:"created_at"`
 	ResolvedAt   *time.Time `json:"resolved_at"`
+	// LastNotifiedAt 最近一次推送时间。仍处于 active 的告警每天会重复推送一次，
+	// 以此判断是否到期。旧数据为 NULL，此时按 created_at 计算。
+	LastNotifiedAt *time.Time `json:"last_notified_at"`
 }
 
 // NotificationChannel 通知渠道配置
