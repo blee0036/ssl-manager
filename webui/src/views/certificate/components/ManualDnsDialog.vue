@@ -32,7 +32,8 @@ const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
 
 const message = useMessage();
-const { formRef, submitting, submitError, handleSubmit, resetFields } = useForm();
+const form = useForm();
+const { submitting, submitError, handleSubmit, resetFields } = form;
 
 /** 当前步骤：1=输入域名, 2=展示TXT记录, 3=验证中 */
 const currentStep = ref(1);
@@ -174,7 +175,7 @@ function hasMissingValues(): boolean {
 
       <!-- 第一步：输入域名 -->
       <div v-if="currentStep === 1">
-        <NForm ref="formRef" :model="{ domains: domainsInput }" :rules="rules" label-placement="top">
+        <NForm :ref="form.formRef" :model="{ domains: domainsInput }" :rules="rules" label-placement="top">
           <NFormItem label="域名（多个用逗号或换行分隔）" path="domains">
             <NInput
               v-model:value="domainsInput"

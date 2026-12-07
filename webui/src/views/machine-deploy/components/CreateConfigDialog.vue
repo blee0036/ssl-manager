@@ -28,7 +28,8 @@ const message = useMessage();
 const isEditMode = computed(() => !!props.editItem);
 const dialogTitle = computed(() => (isEditMode.value ? '编辑部署配置' : '新增部署配置'));
 
-const { formRef, submitting, submitError, handleSubmit, resetFields } = useForm();
+const form = useForm();
+const { submitting, submitError, handleSubmit, resetFields } = form;
 
 const formModel = reactive({
   certificate_id: null as string | null,
@@ -146,7 +147,7 @@ function handleClose() {
       @close="handleClose"
     >
       <NForm
-        ref="formRef"
+        :ref="form.formRef"
         :model="formModel"
         :rules="rules"
         label-placement="top"

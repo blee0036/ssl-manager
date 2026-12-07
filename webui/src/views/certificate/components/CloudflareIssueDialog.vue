@@ -30,7 +30,8 @@ const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
 
 const message = useMessage();
-const { formRef, submitting, submitError, handleSubmit, resetFields } = useForm();
+const form = useForm();
+const { submitting, submitError, handleSubmit, resetFields } = form;
 
 /** 表单数据 */
 const formData = ref({
@@ -134,7 +135,7 @@ async function onSubmit() {
       :closable="!submitting"
       @close="handleClose"
     >
-      <NForm ref="formRef" :model="formData" :rules="rules" label-placement="top">
+      <NForm :ref="form.formRef" :model="formData" :rules="rules" label-placement="top">
         <NFormItem label="证书名称（可选，默认使用第一个域名）" path="name">
           <NInput
             v-model:value="formData.name"

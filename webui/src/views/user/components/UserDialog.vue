@@ -21,7 +21,8 @@ const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
 const message = useMessage();
 
-const { formRef, submitting, submitError, handleSubmit, resetFields } = useForm();
+const form = useForm();
+const { submitting, submitError, handleSubmit, resetFields } = form;
 
 const dialogTitle = computed(() => '创建用户');
 
@@ -106,7 +107,7 @@ function handleClose() {
       @close="handleClose"
     >
       <NForm
-        ref="formRef"
+        :ref="form.formRef"
         :model="formModel"
         :rules="rules"
         label-placement="top"

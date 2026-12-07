@@ -27,7 +27,8 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<Emits>();
 const message = useMessage();
 
-const { formRef, submitting, submitError, handleSubmit, resetFields } = useForm();
+const form = useForm();
+const { submitting, submitError, handleSubmit, resetFields } = form;
 
 const isEdit = computed(() => !!props.editItem);
 const dialogTitle = computed(() => (isEdit.value ? '编辑 DNS 配置' : '新增 DNS 配置'));
@@ -280,7 +281,7 @@ function handleClose() {
       @close="handleClose"
     >
       <NForm
-        ref="formRef"
+        :ref="form.formRef"
         :model="formModel"
         :rules="rules"
         label-placement="top"

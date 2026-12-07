@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -239,7 +240,11 @@ func TestProperty25_CommandTimeoutTermination(t *testing.T) {
 	properties.Property("commands exceeding timeout are terminated with timed_out flag", prop.ForAll(
 		func(iteration int) bool {
 			// Use a very short timeout (200ms) and a command that sleeps longer
-			commands := []string{"ping -n 5 127.0.0.1"} // Windows: ping 5 times takes ~4 seconds
+			command := "exec sleep 5"
+			if runtime.GOOS == "windows" {
+				command = "ping -n 5 127.0.0.1"
+			}
+			commands := []string{command}
 
 			ctx := context.Background()
 			timeout := 200 * time.Millisecond // very short timeout

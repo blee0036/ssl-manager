@@ -221,19 +221,20 @@ test.describe('UX Improvements - Domain sort and filter', () => {
   });
 
   test('sort-change emits correct query params', async ({ page }) => {
-    let lastRequestUrl = '';
-    page.on('request', (req) => {
-      if (req.url().includes('/api/domains')) lastRequestUrl = req.url();
-    });
-
     await page.goto('/domains', { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
+    await expect(page.getByText('alpha.example.com')).toBeVisible();
 
     // Click on "域名" column header to sort
-    await page.getByText('域名', { exact: true }).first().click();
-    await page.waitForLoadState('networkidle');
+    const header = page.getByRole('columnheader', { name: '域名', exact: true }).first();
+    const [sortedRequest] = await Promise.all([
+      page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname === '/api/domains' && url.searchParams.get('sort_by') === 'name';
+      }),
+      header.getByText('域名', { exact: true }).click(),
+    ]);
 
-    expect(lastRequestUrl).toContain('sort_by=name');
+    expect(new URL(sortedRequest.url()).searchParams.get('sort_by')).toBe('name');
   });
 
   test('clear filter button resets state', async ({ page }) => {

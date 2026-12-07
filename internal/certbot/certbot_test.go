@@ -313,6 +313,7 @@ func TestStartManualDNSChallenge_WritesAuthHookScript(t *testing.T) {
 	cfg := config.CertbotConfig{
 		BinaryPath: "certbot",
 		Email:      "admin@example.com",
+		DataDir:    t.TempDir(),
 	}
 
 	// Create a mock executor that simulates certbot calling the auth-hook

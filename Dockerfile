@@ -3,13 +3,13 @@
 # Stage 1: Build Frontend
 # Run build stages on the native BuildKit host platform. Without this, the
 # linux/arm64 matrix job runs Node/Go under QEMU on GitHub amd64 runners.
-FROM --platform=$BUILDPLATFORM node:20-alpine AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-builder
 
 WORKDIR /app/webui
-RUN corepack enable && corepack prepare pnpm@9 --activate
+RUN corepack disable && npm install --global pnpm@12.26.0
 
 # Copy package files first for better caching
-COPY webui/package.json webui/pnpm-lock.yaml ./
+COPY webui/package.json webui/pnpm-lock.yaml webui/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
 # Copy source and build
@@ -17,7 +17,7 @@ COPY webui/ ./
 RUN pnpm build
 
 # Stage 2: Build Web Backend and Agent
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS builder
 
 WORKDIR /src
 ARG BUILDPLATFORM
@@ -54,7 +54,7 @@ RUN BUILD_TIME=$(date -u '+%Y-%m-%dT%H:%M:%SZ') && \
     echo "${VERSION}" > /out/agent-version.txt
 
 # Stage 3: Runtime image
-FROM alpine:3.20
+FROM alpine:3.25
 
 RUN apk add --no-cache \
     ca-certificates \

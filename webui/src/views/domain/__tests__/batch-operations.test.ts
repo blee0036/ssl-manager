@@ -1,5 +1,5 @@
 // Feature: ux-improvements-batch1, Property 17: Batch Operations Continue on Individual Failure
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 
 /**
  * **Validates: Requirements 12.5**
@@ -63,10 +63,10 @@ async function executeBatch(
 // ============================================================
 
 describe('Batch Operations - Property 17: Continue on Individual Failure', () => {
-  let executor: ReturnType<typeof vi.fn>;
+  let executor: Mock<BatchItemExecutor>;
 
   beforeEach(() => {
-    executor = vi.fn();
+    executor = vi.fn<BatchItemExecutor>();
   });
 
   it('should attempt all items even when some fail in the middle', async () => {

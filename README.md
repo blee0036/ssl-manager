@@ -19,6 +19,8 @@ SSL Manager 是一个自托管的 SSL/TLS 证书全生命周期管理平台，�
 
 ### 本地构建运行
 
+源码构建需要 Go 1.27.4+、Node.js 22.12+（22.x）或 24+，以及 pnpm 12.26.0+。
+
 ```bash
 make build
 ./bin/ssl-manager-web

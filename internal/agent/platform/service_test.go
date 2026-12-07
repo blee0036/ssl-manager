@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"runtime"
 	"testing"
 )
 
@@ -20,13 +21,19 @@ func TestServiceManagerInterface(t *testing.T) {
 	}
 }
 
-// TestNewServiceManagerOnUnsupportedPlatform verifies that NewServiceManager
-// returns nil on platforms other than linux and darwin (i.e., Windows).
-// Since tests run on Windows, this exercises the service_other.go path.
-func TestNewServiceManagerOnUnsupportedPlatform(t *testing.T) {
+// TestNewServiceManagerPlatformSupport verifies that Linux and macOS have
+// service managers, while unsupported platforms return nil.
+func TestNewServiceManagerPlatformSupport(t *testing.T) {
 	mgr := NewServiceManager()
-	if mgr != nil {
-		t.Fatalf("expected NewServiceManager() to return nil on unsupported platform, got %v", mgr)
+	switch runtime.GOOS {
+	case "linux", "darwin":
+		if mgr == nil {
+			t.Fatalf("expected a service manager on %s", runtime.GOOS)
+		}
+	default:
+		if mgr != nil {
+			t.Fatalf("expected no service manager on %s, got %v", runtime.GOOS, mgr)
+		}
 	}
 }
 
