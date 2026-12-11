@@ -17,7 +17,7 @@ COPY webui/ ./
 RUN pnpm build
 
 # Stage 2: Build Web Backend and Agent
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
 
 WORKDIR /src
 ARG BUILDPLATFORM
